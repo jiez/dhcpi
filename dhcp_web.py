@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import datetime
+import hmac
 import json
 import os
 import re
@@ -16,6 +17,25 @@ CONF_FILE = "/etc/dnsmasq.d/static_leases.conf"
 BACKUP_FILE = "/tmp/static_leases.conf.bak"
 LEASE_FILE = "/var/lib/misc/dnsmasq.leases"
 CACHE_FILE = "/tmp/hosts_cache.json"
+
+# Authentication settings via environment variables (set DHCPI_PASSWORD="" to disable auth)
+AUTH_USER = os.environ.get("DHCPI_USER", "admin")
+AUTH_PASS = os.environ.get("DHCPI_PASSWORD", "dhcpi")
+
+@app.before_request
+def require_auth():
+    if not AUTH_PASS:
+        return None
+    auth = request.authorization
+    if not auth or not (
+        hmac.compare_digest(auth.username or "", AUTH_USER)
+        and hmac.compare_digest(auth.password or "", AUTH_PASS)
+    ):
+        return Response(
+            "Authentication required to access DHCPi.",
+            401,
+            {"WWW-Authenticate": 'Basic realm="DHCPi Login"'}
+        )
 
 HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -123,12 +143,10 @@ HTML_TEMPLATE = """
             }
         }
 
-        // Dynamically look up vendor when MAC address is typed or pasted
         window.addEventListener('DOMContentLoaded', () => {
             const macInput = document.getElementById('mac_input');
             const remarkInput = document.getElementById('remark_input');
 
-            // If user manually edits the Remark box, stop auto-overwriting it
             remarkInput.addEventListener('input', () => {
                 remarkInput.dataset.autofilled = remarkInput.value.trim() === '' ? 'true' : 'false';
             });
@@ -147,7 +165,6 @@ HTML_TEMPLATE = """
                 if (oui === lastCheckedOui) return;
                 lastCheckedOui = oui;
 
-                // Only auto-fill if Remark is empty or was previously auto-filled
                 if (remarkInput.value.trim() !== '' && remarkInput.dataset.autofilled !== 'true') {
                     return;
                 }
@@ -162,7 +179,6 @@ HTML_TEMPLATE = """
                         }
                     }
                 } catch (e) {
-                    // Ignore transient lookup errors while typing
                 }
             });
         });
@@ -438,7 +454,6 @@ def check_random_mac(mac):
     return "Unknown Vendor"
 
 def lookup_vendor(mac_input):
-    """Look up hardware vendor from cache or local arp-scan IEEE OUI database"""
     clean_hex = re.sub(r"[^0-9a-fA-F]", "", mac_input).upper()
     if len(clean_hex) < 6:
         return ""
@@ -448,7 +463,6 @@ def lookup_vendor(mac_input):
 
     oui_prefix = clean_hex[:6]
 
-    # 1. Check host cache if full MAC is available
     if len(clean_hex) == 12:
         norm_mac = ":".join(clean_hex[i:i+2].lower() for i in range(0, 12, 2))
         cache = load_host_cache()
@@ -456,7 +470,6 @@ def lookup_vendor(mac_input):
         if cached_vendor and "Unknown" not in cached_vendor and "Randomized" not in cached_vendor:
             return cached_vendor
 
-    # 2. Look up OUI prefix directly in arp-scan's local database files
     oui_files = [
         "/usr/local/share/arp-scan/ieee-oui.txt",
         "/usr/share/arp-scan/ieee-oui.txt",

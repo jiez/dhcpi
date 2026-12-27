@@ -4,8 +4,10 @@
 
 set -e
 
-REPO_RAW_URL="https://raw.githubusercontent.com/jiez/dhcpi/refs/heads/master/dhcp_web.py"
-INSTALL_URL="https://raw.githubusercontent.com/jiez/dhcpi/refs/heads/master/install.sh"
+BASE_URL="https://githubusercontent.com"
+REPO_PATH="jiez/dhcpi/refs/heads/master"
+REPO_RAW_URL="${BASE_URL}/${REPO_PATH}/dhcp_web.py"
+INSTALL_URL="${BASE_URL}/${REPO_PATH}/install.sh"
 INSTALL_DIR="/opt/dhcpi"
 SERVICE_FILE="/etc/systemd/system/dhcpi.service"
 DNSMASQ_CONF="/etc/dnsmasq.conf"
@@ -32,6 +34,10 @@ SUBNET_PREFIX=$(echo "$GATEWAY" | cut -d'.' -f1-3)
 POOL_START="${SUBNET_PREFIX}.100"
 POOL_END="${SUBNET_PREFIX}.200"
 NETMASK="255.255.255.0"
+
+# Use provided DHCPI_PASSWORD or generate a random 12-character password
+WEB_USER="${DHCPI_USER:-admin}"
+WEB_PASS="${DHCPI_PASSWORD:-$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 12)}"
 
 echo "[1/5] Installing system dependencies..."
 apt-get update -qq
@@ -77,6 +83,8 @@ After=network.target dnsmasq.service
 Type=simple
 User=root
 WorkingDirectory=${INSTALL_DIR}
+Environment="DHCPI_USER=${WEB_USER}"
+Environment="DHCPI_PASSWORD=${WEB_PASS}"
 ExecStart=/usr/bin/waitress-serve --host=0.0.0.0 --port=5000 dhcp_web:app
 Restart=always
 RestartSec=3
@@ -85,6 +93,7 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
+chmod 600 "$SERVICE_FILE"
 systemctl daemon-reload
 systemctl enable --now dhcpi.service
 
@@ -94,7 +103,13 @@ echo ""
 echo "=========================================="
 echo "       DHCPi Installation Complete!       "
 echo "=========================================="
-echo "Web UI URL: http://${PI_IP}:5000"
+echo "Web UI URL : http://${PI_IP}:5000"
+echo "Username   : ${WEB_USER}"
+echo "Password   : ${WEB_PASS}"
+echo ""
+echo "To change or disable the password later, edit:"
+echo "  ${SERVICE_FILE}"
+echo "and run: sudo systemctl daemon-reload && sudo systemctl restart dhcpi"
 echo ""
 echo "Next steps:"
 echo "1. Open the Web UI to review Basic Settings (pool, gateway, Upstream DNS)."
